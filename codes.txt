@@ -1,0 +1,90 @@
+
+# 1. Import pandas
+import pandas as pd
+
+# 2. Load the dataset
+df = pd.read_csv('/mnt/data/railway.csv')
+
+# 3. Convert date columns
+df['Date of Journey'] = pd.to_datetime(df['Date of Journey'])
+df['Departure DateTime'] = pd.to_datetime(df['Date of Journey'].astype(str) + ' ' + df['Departure Time'])
+df['Scheduled Arrival DateTime'] = pd.to_datetime(df['Date of Journey'].astype(str) + ' ' + df['Arrival Time'])
+df['Actual Arrival DateTime'] = pd.to_datetime(df['Date of Journey'].astype(str) + ' ' + df['Actual Arrival Time'], errors='coerce')
+
+# 4. Calculate delay
+df['Delay (minutes)'] = (df['Actual Arrival DateTime'] - df['Scheduled Arrival DateTime']).dt.total_seconds() / 60
+
+# 5. Classify delay categories
+def classify_delay(minutes):
+    if pd.isna(minutes):
+        return "Unknown"
+    elif minutes == 0:
+        return "On Time"
+    elif minutes <= 15:
+        return "Minor Delay"
+    else:
+        return "Major Delay"
+
+df['Delay Category'] = df['Delay (minutes)'].apply(classify_delay)
+
+# 6. Filter out cancelled or missing arrival data
+df_cleaned = df[
+    (df['Journey Status'] != 'Cancelled') &
+    (~df['Actual Arrival DateTime'].isna())
+]
+
+# 7. Top 10 most popular routes
+top_routes = (
+    df_cleaned.groupby(['Departure Station', 'Arrival Destination'])
+    .size()
+    .reset_index(name='Number of Trips')
+    .sort_values(by='Number of Trips', ascending=False)
+    .head(10)
+)
+
+# 8. Peak travel hours
+df_cleaned['Departure Hour'] = df_cleaned['Departure DateTime'].dt.hour
+peak_hours = (
+    df_cleaned['Departure Hour']
+    .value_counts()
+    .sort_index()
+    .reset_index(name='Number of Trips')
+    .rename(columns={'index': 'Hour'})
+)
+
+# 9. Revenue analysis
+revenue_by_type = (
+    df_cleaned.groupby('Ticket Type')['Price']
+    .sum()
+    .reset_index()
+    .sort_values(by='Price', ascending=False)
+)
+
+revenue_by_class = (
+    df_cleaned.groupby('Ticket Class')['Price']
+    .sum()
+    .reset_index()
+    .sort_values(by='Price', ascending=False)
+)
+
+# 10. Delay category distribution
+delay_counts = df_cleaned['Delay Category'].value_counts().reset_index()
+delay_counts.columns = ['Delay Category', 'Number of Trips']
+
+# 11. Delay reason cleaning and analysis
+reason_map = {
+    'Signal failure': 'Signal Failure',
+    'Weather Conditions': 'Weather',
+    'Staffing': 'Staff Shortage'
+}
+df_cleaned.loc[:, 'Cleaned Reason'] = df_cleaned['Reason for Delay'].replace(reason_map)
+cleaned_reasons = (
+    df_cleaned['Cleaned Reason']
+    .dropna()
+    .value_counts()
+    .reset_index()
+    .rename(columns={'index': 'Reason', 'Cleaned Reason': 'Count'})
+)
+
+# 12. Export to CSV for Power BI
+df_cleaned.to_csv("UK_Train_Rides_Cleaned.csv", index=False)
